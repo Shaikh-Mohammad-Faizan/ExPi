@@ -1,0 +1,50 @@
+# Secrets and local configuration
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Frontend / Node
+node_modules/
+dist/
+.vite/
+coverage/
+
+# IDE / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Local databases and experiment tracking
+*.db
+*.sqlite
+*.sqlite3
+mlruns/
+mlartifacts/
+
+# Uploaded / private data and generated artifacts
+/data/uploads/*
+!/data/uploads/.gitkeep
+/artifacts/*
+!/artifacts/.gitkeep
+/reports/generated/*
+!/reports/generated/.gitkeep
+
+# Model binaries / large generated data
+*.pkl
+*.joblib
+*.pt
+*.pth
+*.onnx
