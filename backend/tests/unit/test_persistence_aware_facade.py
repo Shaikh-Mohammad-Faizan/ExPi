@@ -3,6 +3,7 @@
 import tempfile
 import unittest
 from dataclasses import replace
+from threading import Event, Thread
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
@@ -367,6 +368,77 @@ class TestPersistenceAwareFacade(unittest.TestCase):
             datetime.fromisoformat(renewed.lease_expires_at),
             datetime.fromisoformat(old_expiry),
         )
+
+    def test_pre_runtime_heartbeat_cannot_race_runtime_initialization(self):
+        run = self.make_run("run-after-initialization-heartbeat", "completed")
+        state_read_started = Event()
+        allow_state_read = Event()
+        renewal_finished = Event()
+        errors = []
+
+        original_get_attempt = self.adapter.get_execution_attempt
+        first_read = True
+
+        def blocking_get_attempt(experiment_id, execution_id):
+            nonlocal first_read
+            if first_read:
+                first_read = False
+                state_read_started.set()
+                if not allow_state_read.wait(timeout=5):
+                    raise TimeoutError("Timed out waiting to release attempt read.")
+            return original_get_attempt(experiment_id, execution_id)
+
+        def execute(prepared, dataset_path, on_run_completed, should_continue):
+            if not renewal_finished.wait(timeout=5):
+                raise TimeoutError("Heartbeat did not finish.")
+            self.assertTrue(should_continue())
+            on_run_completed(run)
+            return [run]
+
+        def run_execution():
+            try:
+                facade.execute_claimed_experiment(
+                    self.experiment.experiment_id,
+                    self.execution_id,
+                    self.worker_id,
+                )
+            except Exception as exc:
+                errors.append(exc)
+
+        def renew():
+            try:
+                facade.renew_execution_lease(
+                    self.experiment.experiment_id,
+                    self.execution_id,
+                    self.worker_id,
+                )
+            except Exception as exc:
+                errors.append(exc)
+            finally:
+                renewal_finished.set()
+
+        with patch.object(
+            self.adapter, "get_execution_attempt", side_effect=blocking_get_attempt
+        ), patch.object(
+            facade, "execute_claimed_prepared_experiment", side_effect=execute
+        ):
+            execution_thread = Thread(target=run_execution)
+            execution_thread.start()
+            self.assertTrue(state_read_started.wait(timeout=5))
+
+            renewal_thread = Thread(target=renew)
+            renewal_thread.start()
+            allow_state_read.set()
+
+            execution_thread.join(timeout=10)
+            renewal_thread.join(timeout=10)
+
+        self.assertFalse(execution_thread.is_alive(), "Execution thread did not finish.")
+        self.assertFalse(renewal_thread.is_alive(), "Heartbeat thread did not finish.")
+        self.assertEqual(errors, [])
+        self.assertEqual(self.adapter.attempt.version, self.attempt.version + 2)
+        self.assertEqual(len(self.adapter.runs), 1)
+        self.assertEqual(self.adapter.completed_calls, 1)
 
     def test_lease_can_be_renewed_during_execution_without_stale_run_write(self):
         run = self.make_run("run-after-heartbeat", "completed")
