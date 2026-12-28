@@ -1,6 +1,6 @@
-
 """Orchestrate model execution for a validated experiment plan."""
 
+from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
@@ -18,6 +18,14 @@ from app.services.ml.evaluation import evaluate_model
 TEST_SIZE = 0.2
 
 
+class ExecutionStoppedError(RuntimeError):
+    """Raised when an execution must stop before all candidates are run."""
+
+    def __init__(self, message: str, completed_runs: list[RunResult]) -> None:
+        super().__init__(message)
+        self.completed_runs = tuple(completed_runs)
+
+
 def _load_experiment_dataframe(dataset_path: Path) -> pd.DataFrame:
     """Load a structurally validated CSV into a typed DataFrame."""
 
@@ -29,11 +37,8 @@ def _load_experiment_dataframe(dataset_path: Path) -> pd.DataFrame:
         columns=loaded.headers,
     )
 
-    # Convert empty strings to missing values.
-    dataframe = dataframe.replace(r"^\s*$", pd.NA, regex=True)
+    dataframe = dataframe.replace(r"^\\s*$", pd.NA, regex=True)
 
-    # Convert columns to numeric only when all non-missing values
-    # can be represented as numbers.
     for column in dataframe.columns:
         try:
             dataframe[column] = pd.to_numeric(
@@ -60,17 +65,13 @@ def _split_dataset(
             raise ValueError(
                 "Stratified splitting is only supported for classification."
             )
-
         stratify = target
-
     elif split_strategy == "random":
         if task_type != "regression":
             raise ValueError(
                 "Random splitting is currently reserved for regression."
             )
-
         stratify = None
-
     else:
         raise ValueError(
             f"Unsupported split strategy: {split_strategy}"
@@ -89,14 +90,14 @@ def execute_experiment(
     experiment_id: str,
     dataset_path: Path,
     plan: ExperimentPlan,
+    on_run_completed: Callable[[RunResult], None] | None = None,
+    should_continue: Callable[[], bool] | None = None,
 ) -> list[RunResult]:
-    """Execute candidate models using a shared held-out test split.
+    """Execute candidates and optionally publish each result immediately.
 
-    The caller is responsible for validating the plan and obtaining
-    human approval before invoking this execution function.
-
-    Individual model failures are recorded as failed runs so that
-    other candidate models can still execute.
+    Existing callers can omit the callbacks and retain the original
+    list-returning behavior. A persistence callback runs after each model
+    result is constructed and before the next candidate starts.
     """
 
     if not experiment_id.strip():
@@ -132,12 +133,16 @@ def execute_experiment(
     )
 
     candidate_models = plan.candidate_models[:plan.max_runs]
-
     results: list[RunResult] = []
 
     for model_id in candidate_models:
-        started_at = datetime.now(timezone.utc).isoformat()
+        if should_continue is not None and not should_continue():
+            raise ExecutionStoppedError(
+                "Execution stopped because its lease is no longer valid.",
+                results,
+            )
 
+        started_at = datetime.now(timezone.utc).isoformat()
         parameters = {
             "random_seed": plan.random_seed,
             "split_strategy": plan.split_strategy,
@@ -156,34 +161,33 @@ def execute_experiment(
                 y_test=y_test,
                 random_seed=plan.random_seed,
             )
-
-            results.append(
-                RunResult(
-                    run_id=str(uuid4()),
-                    experiment_id=experiment_id,
-                    model_id=model_id,
-                    status="completed",
-                    metrics=metrics,
-                    parameters=parameters,
-                    started_at=started_at,
-                    finished_at=datetime.now(timezone.utc).isoformat(),
-                    error_message=None,
-                )
+            result = RunResult(
+                run_id=str(uuid4()),
+                experiment_id=experiment_id,
+                model_id=model_id,
+                status="completed",
+                metrics=metrics,
+                parameters=parameters,
+                started_at=started_at,
+                finished_at=datetime.now(timezone.utc).isoformat(),
+                error_message=None,
             )
-
         except Exception as exc:
-            results.append(
-                RunResult(
-                    run_id=str(uuid4()),
-                    experiment_id=experiment_id,
-                    model_id=model_id,
-                    status="failed",
-                    metrics={},
-                    parameters=parameters,
-                    started_at=started_at,
-                    finished_at=datetime.now(timezone.utc).isoformat(),
-                    error_message=str(exc),
-                )
+            result = RunResult(
+                run_id=str(uuid4()),
+                experiment_id=experiment_id,
+                model_id=model_id,
+                status="failed",
+                metrics={},
+                parameters=parameters,
+                started_at=started_at,
+                finished_at=datetime.now(timezone.utc).isoformat(),
+                error_message=str(exc),
             )
+
+        results.append(result)
+
+        if on_run_completed is not None:
+            on_run_completed(result)
 
     return results
