@@ -356,7 +356,7 @@ def execute_claimed_experiment(
                 runtime.attempt_version = saved.attempt.version
 
         try:
-            execute_claimed_prepared_experiment(
+            runs = execute_claimed_prepared_experiment(
                 prepared=prepared,
                 dataset_path=dataset_path,
                 on_run_completed=persist_run,
@@ -371,17 +371,31 @@ def execute_claimed_experiment(
                 raise StaleExecutionError(
                     "Execution ownership was lost before finalization."
                 )
-            completed = adapter.complete_execution(
-                experiment_id=experiment_id,
-                execution_id=execution_id,
-                worker_id=worker_id,
-                expected_experiment_version=runtime.experiment_version,
-                expected_attempt_version=runtime.attempt_version,
-                finished_at=_timestamp(),
-            )
-            runtime.experiment_version = completed.experiment.version
-            runtime.attempt_version = completed.attempt.version
-            return _snapshot_from_record(completed.experiment)
+
+            finished_at = _timestamp()
+            if any(run.status == "completed" for run in runs):
+                finalized = adapter.complete_execution(
+                    experiment_id=experiment_id,
+                    execution_id=execution_id,
+                    worker_id=worker_id,
+                    expected_experiment_version=runtime.experiment_version,
+                    expected_attempt_version=runtime.attempt_version,
+                    finished_at=finished_at,
+                )
+            else:
+                finalized = adapter.fail_execution(
+                    experiment_id=experiment_id,
+                    execution_id=execution_id,
+                    worker_id=worker_id,
+                    expected_experiment_version=runtime.experiment_version,
+                    expected_attempt_version=runtime.attempt_version,
+                    finished_at=finished_at,
+                    error_message="No candidate model completed successfully.",
+                )
+
+            runtime.experiment_version = finalized.experiment.version
+            runtime.attempt_version = finalized.attempt.version
+            return _snapshot_from_record(finalized.experiment)
 
     except (StaleExecutionError, ExecutionLeaseExpiredError, ExecutionStoppedError):
         raise
