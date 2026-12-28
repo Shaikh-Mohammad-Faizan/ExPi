@@ -370,6 +370,13 @@ class TestPersistenceAwareFacade(unittest.TestCase):
 
     def test_lease_can_be_renewed_during_execution_without_stale_run_write(self):
         run = self.make_run("run-after-heartbeat", "completed")
+        # The fixture starts with a two-minute lease; use a longer configured
+        # renewal duration so the test can assert that the deadline advances.
+        facade.configure_execution_lease(180)
+        self.addCleanup(
+            facade.configure_execution_lease,
+            facade.DEFAULT_LEASE_SECONDS,
+        )
         before_expiry = self.adapter.attempt.lease_expires_at
 
         def execute(prepared, dataset_path, on_run_completed, should_continue):
