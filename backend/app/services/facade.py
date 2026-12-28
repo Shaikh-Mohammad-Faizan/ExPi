@@ -15,6 +15,7 @@ from app.contracts.experiments import (
 )
 from app.contracts.persistence import (
     AttemptStatus,
+    ConcurrentModificationError,
     ExecutionAttempt,
     ExecutionLeaseExpiredError,
     ExecutionState,
@@ -443,14 +444,18 @@ def renew_execution_lease(
     with runtime.lock:
         if runtime.lease_lost:
             raise StaleExecutionError("Execution lease has already been lost.")
-        renewed = adapter.renew_execution_lease(
-            experiment_id=experiment_id,
-            execution_id=execution_id,
-            worker_id=worker_id,
-            lease_expires_at=_timestamp(_now() + timedelta(seconds=_LEASE_SECONDS)),
-            expected_attempt_version=runtime.attempt_version,
-            renewed_at=_timestamp(),
-        )
+        try:
+            renewed = adapter.renew_execution_lease(
+                experiment_id=experiment_id,
+                execution_id=execution_id,
+                worker_id=worker_id,
+                lease_expires_at=_timestamp(_now() + timedelta(seconds=_LEASE_SECONDS)),
+                expected_attempt_version=runtime.attempt_version,
+                renewed_at=_timestamp(),
+            )
+        except (StaleExecutionError, ExecutionLeaseExpiredError):
+            runtime.lease_lost = True
+            raise
         runtime.attempt_version = renewed.version
         runtime.lease_expires_at = renewed.lease_expires_at
         return renewed
@@ -485,7 +490,11 @@ def recover_expired_executions() -> list[ExperimentSnapshot]:
                 interrupted_at=_timestamp(),
                 reason="Execution lease expired; worker ownership was revoked.",
             )
-        except (StaleExecutionError, ExecutionLeaseExpiredError):
+        except (
+            StaleExecutionError,
+            ExecutionLeaseExpiredError,
+            ConcurrentModificationError,
+        ):
             continue
         recovered.append(_snapshot_from_record(interrupted.experiment))
     return recovered
