@@ -288,23 +288,27 @@ def execute_claimed_experiment(
     """Execute an attempt already claimed by the application worker."""
 
     adapter = _require_persistence()
-    state = adapter.get_execution_attempt(experiment_id, execution_id)
-    experiment = adapter.get_experiment(experiment_id)
-
-    if state.status != AttemptStatus.RUNNING or state.worker_id != worker_id:
-        raise StaleExecutionError(
-            "The supplied worker does not own this running execution."
-        )
-    if experiment.current_execution_id != execution_id:
-        raise StaleExecutionError("Execution is no longer current.")
-
-    runtime = _ExecutionRuntime(
-        experiment_version=experiment.version,
-        attempt_version=state.version,
-        lease_expires_at=state.lease_expires_at,
-    )
     key = _runtime_key(experiment_id, execution_id)
+    # Serialize initial state reads/runtime registration with pre-runtime
+    # heartbeat renewals. Otherwise a renewal can advance the attempt version
+    # after it is read but before the runtime is registered, leaving the
+    # runtime with a stale version for its first run write.
     with _EXPERIMENTS_LOCK:
+        state = adapter.get_execution_attempt(experiment_id, execution_id)
+        experiment = adapter.get_experiment(experiment_id)
+
+        if state.status != AttemptStatus.RUNNING or state.worker_id != worker_id:
+            raise StaleExecutionError(
+                "The supplied worker does not own this running execution."
+            )
+        if experiment.current_execution_id != execution_id:
+            raise StaleExecutionError("Execution is no longer current.")
+
+        runtime = _ExecutionRuntime(
+            experiment_version=experiment.version,
+            attempt_version=state.version,
+            lease_expires_at=state.lease_expires_at,
+        )
         _EXECUTION_RUNTIMES[key] = runtime
 
     dataset_path = Path(experiment.dataset_path)
@@ -439,21 +443,23 @@ def renew_execution_lease(
     key = _runtime_key(experiment_id, execution_id)
     with _EXPERIMENTS_LOCK:
         runtime = _EXECUTION_RUNTIMES.get(key)
-
-    attempt = adapter.get_execution_attempt(experiment_id, execution_id)
-    if runtime is None:
-        if attempt.status != AttemptStatus.RUNNING or attempt.worker_id != worker_id:
-            raise StaleExecutionError("The supplied worker does not own this execution.")
-        # Renewal can also occur immediately before execute_claimed_experiment.
-        lease_until = _timestamp(_now() + timedelta(seconds=_LEASE_SECONDS))
-        return adapter.renew_execution_lease(
-            experiment_id=experiment_id,
-            execution_id=execution_id,
-            worker_id=worker_id,
-            lease_expires_at=lease_until,
-            expected_attempt_version=attempt.version,
-            renewed_at=_timestamp(),
-        )
+        if runtime is None:
+            # Keep the pre-runtime read + renewal atomic with respect to
+            # execute_claimed_experiment() registering its runtime.
+            attempt = adapter.get_execution_attempt(experiment_id, execution_id)
+            if attempt.status != AttemptStatus.RUNNING or attempt.worker_id != worker_id:
+                raise StaleExecutionError(
+                    "The supplied worker does not own this execution."
+                )
+            lease_until = _timestamp(_now() + timedelta(seconds=_LEASE_SECONDS))
+            return adapter.renew_execution_lease(
+                experiment_id=experiment_id,
+                execution_id=execution_id,
+                worker_id=worker_id,
+                lease_expires_at=lease_until,
+                expected_attempt_version=attempt.version,
+                renewed_at=_timestamp(),
+            )
 
     with runtime.lock:
         if runtime.lease_lost:
