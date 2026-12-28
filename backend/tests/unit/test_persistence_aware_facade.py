@@ -436,7 +436,7 @@ class TestPersistenceAwareFacade(unittest.TestCase):
         self.assertFalse(execution_thread.is_alive(), "Execution thread did not finish.")
         self.assertFalse(renewal_thread.is_alive(), "Heartbeat thread did not finish.")
         self.assertEqual(errors, [])
-        self.assertEqual(self.adapter.attempt.version, self.attempt.version + 2)
+        self.assertEqual(self.adapter.attempt.version, self.attempt.version + 3)
         self.assertEqual(len(self.adapter.runs), 1)
         self.assertEqual(self.adapter.completed_calls, 1)
 
