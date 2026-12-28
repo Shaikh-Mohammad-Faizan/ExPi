@@ -37,7 +37,7 @@ def _load_experiment_dataframe(dataset_path: Path) -> pd.DataFrame:
         columns=loaded.headers,
     )
 
-    dataframe = dataframe.replace(r"^\\s*$", pd.NA, regex=True)
+    dataframe = dataframe.replace(r"^\s*$", pd.NA, regex=True)
 
     for column in dataframe.columns:
         try:
