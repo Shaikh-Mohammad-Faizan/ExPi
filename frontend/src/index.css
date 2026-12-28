@@ -1,0 +1,110 @@
+@import "tailwindcss";
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  min-height: 100%;
+  margin: 0;
+}
+
+body {
+  min-width: 320px;
+}
+
+.report-search-panel {
+  margin-bottom: 22px;
+}
+
+.report-empty {
+  min-height: 175px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 11px;
+  text-align: center;
+  color: var(--muted);
+}
+
+.report-empty strong {
+  color: var(--text);
+  font-size: 15px;
+}
+
+.report-empty span {
+  font-size: 13px;
+}
+
+.report-results {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.report-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 8px 2px;
+}
+
+.report-header h2 {
+  margin: 5px 0;
+  font-size: 23px;
+}
+
+.report-id {
+  color: var(--muted);
+  font-size: 13px;
+  font-family: var(--font-mono, monospace);
+}
+
+.report-section {
+  padding: 22px 24px;
+}
+
+.report-section h2 {
+  margin: 0 0 15px;
+  font-size: 16px;
+}
+
+.report-content {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--text);
+  font-family: inherit;
+  font-size: 14px;
+  line-height: 1.75;
+}
+
+.report-unavailable {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.report-message {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 22px;
+  margin-bottom: 18px;
+}
+
+.report-message > div {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.report-message strong {
+  color: var(--text);
+}
+
+.report-message span {
+  color: var(--muted);
+  font-size: 13px;
+}

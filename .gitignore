@@ -48,3 +48,5 @@ mlartifacts/
 *.pt
 *.pth
 *.onnx
+
+/frontend/.vite-bootstrap/
