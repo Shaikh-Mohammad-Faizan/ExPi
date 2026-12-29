@@ -48,3 +48,21 @@ mlartifacts/
 *.pt
 *.pth
 *.onnx
+
+/frontend/.vite-bootstrap/
+
+# Additional local files
+*.log
+*.backup
+*.bak
+*.tmp
+*.swp
+*.DS_Store
+
+# Local datasets
+california_housing.csv
+test-data/upload-check.csv
+
+# Local Python environments and caches
+.python-version.local
+backend/.progress-backup/
