@@ -7,9 +7,19 @@ from app.api.v1.router import api_router
 from app.core.config import settings
 from app.db.base import Base
 from app.db.session import engine, SessionLocal
-from app.models.dataset import Dataset
-from app.models.experiment import Experiment
-from app.models.workspace import Workspace
+from app.models import (
+    Dataset,
+    Experiment,
+    ExecutionAttempt,
+    PersistedRun,
+    Workspace,
+)
+from app.repositories.persistence import SQLiteExperimentPersistence
+from app.services.facade import (
+    configure_execution_lease,
+    configure_persistence,
+)
+from app.worker.experiment_worker import ExperimentWorker
 
 
 @asynccontextmanager
@@ -29,7 +39,27 @@ async def lifespan(app: FastAPI):
     finally:
         db.close()
 
-    yield
+    persistence = SQLiteExperimentPersistence(
+        session_factory=SessionLocal
+    )
+
+    configure_persistence(persistence)
+    configure_execution_lease(60)
+
+    worker = ExperimentWorker(
+        persistence=persistence,
+        poll_interval=2,
+        heartbeat_interval=20,
+        lease_seconds=60,
+    )
+
+    app.state.experiment_worker = worker
+    worker.start()
+
+    try:
+        yield
+    finally:
+        worker.stop()
 
 
 app = FastAPI(

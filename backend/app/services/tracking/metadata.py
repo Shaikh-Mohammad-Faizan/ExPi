@@ -1,4 +1,3 @@
-
 """Build reproducibility metadata for experiment runs."""
 
 import hashlib
@@ -30,6 +29,23 @@ def calculate_dataset_fingerprint(dataset_path: Path) -> str:
             sha256.update(chunk)
 
     return sha256.hexdigest()
+
+
+def verify_dataset_fingerprint(
+    dataset_path: Path,
+    expected_fingerprint: str,
+) -> str:
+    """Verify that a dataset still matches its planning-time fingerprint."""
+
+    actual_fingerprint = calculate_dataset_fingerprint(dataset_path)
+
+    if actual_fingerprint != expected_fingerprint:
+        raise ValueError(
+            "Dataset fingerprint mismatch: the dataset has changed "
+            "since the experiment was planned."
+        )
+
+    return actual_fingerprint
 
 
 def _get_package_version(package_name: str) -> str:

@@ -1,16 +1,19 @@
 import { useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   FlaskConical,
   Database,
   AlertCircle,
   LoaderCircle,
   Info,
-  Lock,
 } from 'lucide-react'
 import {
   getDatasets,
+  getExperiments,
   getDatasetProfile,
+  createExperiment,
+  approveExperiment,
+  getExecutionProgress,
 } from '../../lib/api'
 
 const MODEL_OPTIONS = [
@@ -31,6 +34,50 @@ const MODEL_OPTIONS = [
   },
 ]
 
+
+function ExperimentProgress({ experimentId }: { experimentId: string }) {
+  const query = useQuery({
+    queryKey: ['experiment-progress', experimentId],
+    queryFn: () => getExecutionProgress(experimentId),
+    refetchInterval: 2000,
+  })
+
+  const progress = query.data
+  const percent = progress?.progress_percent
+  const valid = typeof percent === 'number' &&
+    typeof progress?.completed_folds === 'number' &&
+    typeof progress?.total_folds === 'number'
+
+  if (query.isLoading) return <p className="field-help">Loading progress...</p>
+  if (query.isError) return <p className="field-help error-text">Progress unavailable.</p>
+  if (!progress || progress.available === false) {
+    return <p className="field-help">No progress recorded yet.</p>
+  }
+
+  return (
+    <div style={{ marginTop: 12 }}>
+      <strong>{progress.model_id?.replaceAll('_', ' ') || 'Model execution'}</strong>
+      {valid ? (
+        <>
+          <div style={{ marginTop: 8, height: 7, background: 'var(--border, #e5e7eb)', borderRadius: 8, overflow: 'hidden' }}>
+            <div style={{ width: `${Math.min(100, Math.max(0, percent))}%`, height: '100%', background: 'var(--accent, #16a34a)' }} />
+          </div>
+          <p className="field-help">
+            {progress.completed_folds}/{progress.total_folds} folds · {percent}%
+            {progress.model_index && progress.total_models
+              ? ` · Model ${progress.model_index}/${progress.total_models}`
+              : ''}
+          </p>
+        </>
+      ) : (
+        <p className="field-help">
+          Fold {progress.fold ?? '—'} of {progress.total_folds_for_model ?? progress.total_folds ?? '—'}
+        </p>
+      )}
+    </div>
+  )
+}
+
 export default function Experiments() {
   const [datasetId, setDatasetId] = useState('')
   const [targetColumn, setTargetColumn] = useState('')
@@ -43,6 +90,30 @@ export default function Experiments() {
     'random_forest',
     'hist_gradient_boosting',
   ])
+
+  const queryClient = useQueryClient()
+
+  const experimentsQuery = useQuery({
+    queryKey: ['experiments'],
+    queryFn: getExperiments,
+    refetchInterval: 5000,
+  })
+  const [createdExperimentId, setCreatedExperimentId] = useState('')
+
+  const createMutation = useMutation({
+    mutationFn: createExperiment,
+    onSuccess: (experiment) => {
+      setCreatedExperimentId(experiment.experiment_id)
+      queryClient.invalidateQueries({ queryKey: ['experiments'] })
+    },
+  })
+
+  const approveMutation = useMutation({
+    mutationFn: approveExperiment,
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['experiments'] })
+    },
+  })
 
   const datasetsQuery = useQuery({
     queryKey: ['datasets'],
@@ -234,11 +305,10 @@ export default function Experiments() {
           <div className="experiment-integration-notice">
             <Info size={18} />
             <div>
-              <strong>Experiment engine integration pending</strong>
+              <strong>Connected to the ExPi experiment engine</strong>
               <p>
-                Your configuration can be prepared, but experiment creation
-                is not enabled until the backend endpoint and public engine
-                facade are integrated.
+                Your configuration will be submitted to the backend for
+                experiment planning and validation.
               </p>
             </div>
           </div>
@@ -246,18 +316,158 @@ export default function Experiments() {
           <button
             type="button"
             className="primary-button"
-            disabled
-            title={
-              canPrepareRequest
-                ? 'Waiting for backend experiment integration'
-                : 'Complete the experiment configuration first'
-            }
+            disabled={!canPrepareRequest || createMutation.isPending}
+            onClick={() => {
+              setCreatedExperimentId('')
+              createMutation.mutate({
+                dataset_id: datasetId,
+                target_column: targetColumn,
+                task_type: taskType,
+                research_question: researchQuestion.trim(),
+                candidate_models: selectedModels,
+              })
+            }}
           >
-            <Lock size={16} />
-            Create experiment — integration pending
+            <FlaskConical size={16} />
+            {createMutation.isPending ? 'Creating experiment...' : 'Create experiment'}
           </button>
+
+          {createMutation.isError && (
+            <div className="upload-feedback error">
+              <AlertCircle size={17} />
+              {createMutation.error.message}
+            </div>
+          )}
+
+          {createdExperimentId && (
+            <div className="upload-feedback">
+              <FlaskConical size={17} />
+              <div>
+                <strong>Experiment created successfully</strong>
+                <p>Experiment ID: {createdExperimentId}</p>
+                <button
+                  type="button"
+                  className="primary-button"
+                  disabled={approveMutation.isPending}
+                  onClick={() => approveMutation.mutate(createdExperimentId)}
+                >
+                  {approveMutation.isPending ? 'Approving...' : 'Approve experiment'}
+                </button>
+                {approveMutation.isError && (
+                  <p className="error-text">{approveMutation.error.message}</p>
+                )}
+                {approveMutation.isSuccess && (
+                  <p>Experiment approved and submitted for execution.</p>
+                )}
+              </div>
+            </div>
+          )}
         </div>
       </section>
+
+
+      {(() => {
+        const all = experimentsQuery.data ?? []
+        const activeStatuses = [
+          'awaiting_approval', 'approved', 'queued', 'running', 'executing',
+        ]
+        const terminalStatuses = [
+          'completed', 'failed', 'execution_failed', 'rejected',
+          'cancelled', 'interrupted', 'validation_failed',
+        ]
+        const active = all.filter(e => activeStatuses.includes(e.status.toLowerCase()))
+        const history = all.filter(e => terminalStatuses.includes(e.status.toLowerCase()))
+        const other = all.filter(e =>
+          !activeStatuses.includes(e.status.toLowerCase()) &&
+          !terminalStatuses.includes(e.status.toLowerCase())
+        )
+
+        return (
+          <>
+            <section className="overview-panel">
+              <div className="panel-heading">
+                <div>
+                  <h2>Active experiments</h2>
+                  <p>Experiments awaiting approval or currently executing.</p>
+                </div>
+                <LoaderCircle size={21} />
+              </div>
+
+              {experimentsQuery.isLoading ? (
+                <div className="upload-feedback">Loading active experiments...</div>
+              ) : experimentsQuery.isError ? (
+                <div className="upload-feedback error">{experimentsQuery.error.message}</div>
+              ) : active.length === 0 ? (
+                <div className="upload-feedback">No active experiments.</div>
+              ) : (
+                <div className="experiment-saved-list">
+                  {active.map(experiment => (
+                    <div className="upload-feedback" key={experiment.experiment_id}>
+                      <FlaskConical size={17} />
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <strong>{experiment.plan?.target_column || 'Experiment'}</strong>
+                        <p>Experiment ID: {experiment.experiment_id}</p>
+                        <p>Status: {experiment.status}</p>
+                        {experiment.status.toLowerCase() === 'awaiting_approval' ? (
+                          <button
+                            type="button"
+                            className="primary-button"
+                            disabled={approveMutation.isPending}
+                            onClick={() => approveMutation.mutate(experiment.experiment_id)}
+                          >
+                            {approveMutation.isPending ? 'Approving...' : 'Approve experiment'}
+                          </button>
+                        ) : (
+                          <ExperimentProgress experimentId={experiment.experiment_id} />
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+
+            <section className="overview-panel">
+              <div className="panel-heading">
+                <div>
+                  <h2>Experiment history</h2>
+                  <p>Completed and terminal experiments retained by the backend.</p>
+                </div>
+                <FlaskConical size={21} />
+              </div>
+
+              {history.length === 0 ? (
+                <div className="upload-feedback">No experiment history available.</div>
+              ) : (
+                <div className="experiment-saved-list">
+                  {history.map(experiment => (
+                    <div className="upload-feedback" key={experiment.experiment_id}>
+                      <FlaskConical size={17} />
+                      <div>
+                        <strong>{experiment.plan?.target_column || 'Experiment'}</strong>
+                        <p>Experiment ID: {experiment.experiment_id}</p>
+                        <p>Status: {experiment.status}</p>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {other.length > 0 && (
+                <div style={{ marginTop: 12 }}>
+                  <p className="field-help">Other backend statuses</p>
+                  {other.map(experiment => (
+                    <p className="field-help" key={experiment.experiment_id}>
+                      {experiment.experiment_id} · {experiment.status}
+                    </p>
+                  ))}
+                </div>
+              )}
+            </section>
+          </>
+        )
+      })()}
+
     </div>
   )
 }

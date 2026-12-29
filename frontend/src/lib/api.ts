@@ -106,19 +106,15 @@ export interface ExperimentRun {
   error_message: string | null
 }
 
-export interface ExperimentRunsResponse {
-  experiment_id: string
-  runs: ExperimentRun[]
-}
-
 export async function getExperimentRuns(
   experimentId: string,
-): Promise<ExperimentRunsResponse> {
+): Promise<ExperimentRun[]> {
   const response = await fetch(
     `${API_BASE_URL}/api/v1/experiments/${encodeURIComponent(experimentId)}/runs`,
   )
-  return handleResponse<ExperimentRunsResponse>(response)
+  return handleResponse<ExperimentRun[]>(response)
 }
+
 export interface ExperimentReport {
   experiment_id: string
   summary: unknown
@@ -159,4 +155,94 @@ export async function updateWorkspace(name: string): Promise<Workspace> {
   })
 
   return handleResponse<Workspace>(response)
+}
+
+
+export interface ExperimentPlan {
+  target_column: string
+  task_type: 'classification' | 'regression'
+  split_strategy: string
+  validation_method: string
+  primary_metric: string
+  candidate_models: string[]
+  random_seed: number
+  max_runs: number
+}
+
+export interface Experiment {
+  experiment_id: string
+  status: string
+  stage?: string
+  plan: ExperimentPlan
+  warnings: string[]
+  created_at?: string | null
+  updated_at?: string | null
+}
+
+export interface CreateExperimentRequest {
+  dataset_id: string
+  target_column: string
+  task_type: 'classification' | 'regression'
+  research_question: string
+  candidate_models: string[]
+}
+
+export async function getExperiments(): Promise<Experiment[]> {
+  const response = await fetch(`${API_BASE_URL}/api/v1/experiments`)
+  return handleResponse<Experiment[]>(response)
+}
+
+export async function createExperiment(
+  payload: CreateExperimentRequest,
+): Promise<Experiment> {
+  const response = await fetch(`${API_BASE_URL}/api/v1/experiments`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+  return handleResponse<Experiment>(response)
+}
+
+export async function approveExperiment(
+  experimentId: string,
+): Promise<Experiment> {
+  const response = await fetch(
+    `${API_BASE_URL}/api/v1/experiments/${encodeURIComponent(experimentId)}/approve`,
+    { method: 'POST' },
+  )
+  return handleResponse<Experiment>(response)
+}
+
+export async function getExperiment(
+  experimentId: string,
+): Promise<Experiment> {
+  const response = await fetch(
+    `${API_BASE_URL}/api/v1/experiments/${encodeURIComponent(experimentId)}`,
+  )
+  return handleResponse<Experiment>(response)
+}
+
+
+export interface ExecutionProgress {
+  available?: boolean
+  message?: string
+  model_id?: string
+  model_index?: number
+  total_models?: number
+  fold?: number
+  total_folds_for_model?: number
+  completed_folds_for_model?: number
+  completed_folds?: number
+  total_folds?: number
+  progress_percent?: number
+  recorded_at?: string
+}
+
+export async function getExecutionProgress(
+  experimentId: string,
+): Promise<ExecutionProgress> {
+  const response = await fetch(
+    `${API_BASE_URL}/api/v1/experiments/${encodeURIComponent(experimentId)}/progress`,
+  )
+  return handleResponse<ExecutionProgress>(response)
 }

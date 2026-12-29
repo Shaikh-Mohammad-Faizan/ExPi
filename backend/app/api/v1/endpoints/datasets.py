@@ -1,6 +1,7 @@
 from pathlib import Path
 from uuid import uuid4
 import io
+import hashlib
 
 import pandas as pd
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
@@ -78,6 +79,7 @@ async def upload_dataset(
             storage_path=str(destination.resolve()),
             status="uploaded",
             file_size_bytes=len(contents),
+            sha256=hashlib.sha256(contents).hexdigest(),
         )
 
         create_dataset(db, dataset)

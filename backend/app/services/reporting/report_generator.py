@@ -153,7 +153,7 @@ def generate_experiment_report(
         ]
 
     limitations.append(
-        "Results are based on the available evaluation split."
+        "Results are based on five-fold stratified cross-validation. Reported metrics are the mean across the five folds, with standard deviations provided to describe fold-to-fold variation."
     )
     limitations.append(
         "Metric comparisons alone do not establish statistical significance."

@@ -192,6 +192,19 @@ class ExperimentPersistence(Protocol):
         persisted_at: str,
     ) -> SaveRunsResult: ...
 
+    def update_execution_progress(
+        self,
+        experiment_id: str,
+        execution_id: str,
+        worker_id: str,
+        progress_data: dict,
+        updated_at: str,
+    ) -> dict: ...
+
+    def get_execution_progress(
+        self, experiment_id: str
+    ) -> dict | None: ...
+
     def get_runs(self, experiment_id: str) -> tuple[PersistedRun, ...]: ...
 
     def complete_execution(
