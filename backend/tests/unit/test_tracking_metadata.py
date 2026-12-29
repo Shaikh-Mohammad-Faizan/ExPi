@@ -10,6 +10,7 @@ from app.contracts.runs import RunResult
 from app.services.tracking.metadata import (
     build_run_metadata,
     calculate_dataset_fingerprint,
+    verify_dataset_fingerprint,
 )
 
 
@@ -124,6 +125,26 @@ class TestTrackingMetadata(unittest.TestCase):
                 self.plan,
                 invalid_result,
             )
+
+
+    def test_verifies_unchanged_dataset_fingerprint(self):
+        expected = calculate_dataset_fingerprint(self.dataset_path)
+        self.assertEqual(
+            verify_dataset_fingerprint(self.dataset_path, expected),
+            expected,
+        )
+
+    def test_rejects_dataset_changed_after_planning(self):
+        expected = calculate_dataset_fingerprint(self.dataset_path)
+        self.dataset_path.write_text(
+            "age,salary,target\\n"
+            "22,22000,0\\n"
+            "32,32000,1\\n",
+            encoding="utf-8",
+        )
+
+        with self.assertRaisesRegex(ValueError, "fingerprint mismatch"):
+            verify_dataset_fingerprint(self.dataset_path, expected)
 
 
 if __name__ == "__main__":

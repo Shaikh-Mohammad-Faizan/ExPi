@@ -2,11 +2,12 @@
 """Unit tests for experiment execution orchestration."""
 
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from app.contracts.experiments import ExperimentPlan
-from app.services.ml.executor import execute_experiment
+from app.services.ml.executor import ExecutionStoppedError, execute_experiment
 
 
 class TestExperimentExecutor(unittest.TestCase):
@@ -189,6 +190,49 @@ class TestExperimentExecutor(unittest.TestCase):
         self.assertEqual(results[0].status, "failed")
         self.assertTrue(results[0].error_message)
         self.assertEqual(results[0].metrics, {})
+
+
+    def test_persists_each_run_through_callback_before_next_candidate(self):
+        persisted = []
+
+        with patch(
+            "app.services.ml.executor.evaluate_model",
+            return_value={"accuracy": 0.9},
+        ):
+            results = execute_experiment(
+                "experiment-callback",
+                self.dataset_path,
+                self.classification_plan,
+                on_run_completed=persisted.append,
+            )
+
+        self.assertEqual(len(results), 2)
+        self.assertEqual(persisted, results)
+        self.assertEqual(
+            [run.model_id for run in persisted],
+            ["dummy_baseline", "random_forest"],
+        )
+
+    def test_stops_between_candidates_when_lease_is_lost(self):
+        persisted = []
+        checks = iter([True, True, True, True, True, True, False])
+
+        with patch(
+            "app.services.ml.executor.evaluate_model",
+            return_value={"accuracy": 0.9},
+        ):
+            with self.assertRaises(ExecutionStoppedError) as context:
+                execute_experiment(
+                    "experiment-stopped",
+                    self.dataset_path,
+                    self.classification_plan,
+                    on_run_completed=persisted.append,
+                    should_continue=lambda: next(checks),
+                )
+
+        self.assertEqual(len(context.exception.completed_runs), 1)
+        self.assertEqual(len(persisted), 1)
+        self.assertEqual(persisted[0].model_id, "dummy_baseline")
 
 
 if __name__ == "__main__":
